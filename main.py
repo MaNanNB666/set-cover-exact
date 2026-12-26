@@ -1,85 +1,95 @@
-import sys
-sys.setrecursionlimit(10000)
+"""Exact set-cover benchmark solver in pure Python.
 
-def solve_one(U, masks):
-    full = (1 << U) - 1
-    masks = [m for m in set(masks) if m]
-    union = 0
-    for m in masks: union |= m
-    if union != full: return -1
-    if full == 0: return 0
-    # keep maximal masks only (a subset mask is never better than its superset)
-    masks.sort(key=lambda m: -m.bit_count())
-    keep = []
-    for m in masks:
-        if not any(m | k == k for k in keep):
-            keep.append(m)
-    masks = keep
-    # greedy upper bound
-    uncovered, ub = full, 0
+Reads T cases from stdin.  Each case: U M, then M subsets as
+k followed by k indices in [0, U).  Prints the size of a
+smallest cover of the U elements, or -1 when none exists.
+Search is branch and bound on the least-covered element,
+pruned by a greedy upper bound, a max-gain lower bound and
+memoised uncovered masks.
+"""
+import sys
+
+sys.setrecursionlimit(100000)
+
+
+def bits(x):
+    return x.bit_count()
+
+
+def greedy_bound(full, masks):
+    uncovered, taken = full, 0
     while uncovered:
-        best = max(masks, key=lambda m: (m & uncovered).bit_count())
-        uncovered &= ~best; ub += 1
-    best_ans = [ub]
-    # sets covering each element
-    cover = [[] for _ in range(U)]
+        pick = max(masks, key=lambda m: bits(m & uncovered))
+        if not pick & uncovered:
+            return None
+        uncovered &= ~pick
+        taken += 1
+    return taken
+
+
+def solve_one(universe, raw_masks):
+    full = (1 << universe) - 1
+    if not full:
+        return 0
+    masks = []
+    for m in sorted({m & full for m in raw_masks if m & full},
+                    key=bits, reverse=True):
+        if not any(m | k == k for k in masks):
+            masks.append(m)
+    covered = 0
     for m in masks:
-        x = m
-        while x:
-            b = x & -x; cover[b.bit_length()-1].append(m); x ^= b
-    # conflict mask per element: elements sharing a set with it
-    conflict = [0]*U
-    for e in range(U):
-        c = 0
-        for m in cover[e]: c |= m
-        conflict[e] = c
-    seen = {}
-    def lower(uncovered):
-        # packing bound: pairwise-incompatible uncovered elements
-        cnt, rest = 0, uncovered
-        while rest:
-            b = rest & -rest; e = b.bit_length()-1
-            cnt += 1; rest &= ~conflict[e]
-        # size bound
-        mx = 1
-        for m in masks:
-            g = (m & uncovered).bit_count()
-            if g > mx: mx = g
-        size_lb = -(-uncovered.bit_count() // mx)
-        return cnt if cnt > size_lb else size_lb
+        covered |= m
+    if covered != full:
+        return -1
+    best = [greedy_bound(full, masks)]  # feasible upper bound
+    memo = {}
+
     def dfs(uncovered, depth):
         if not uncovered:
-            if depth < best_ans[0]: best_ans[0] = depth
+            best[0] = min(best[0], depth)
             return
-        if depth + lower(uncovered) >= best_ans[0]: return
-        prev = seen.get(uncovered)
-        if prev is not None and prev <= depth: return
-        seen[uncovered] = depth
-        # branch on uncovered element with fewest covering sets
-        rest, choice = uncovered, None
+        if depth + 1 >= best[0] or memo.get(uncovered, 1 << 30) <= depth:
+            return
+        widest = max(bits(m & uncovered) for m in masks)
+        if not widest or depth + -(-bits(uncovered) // widest) >= best[0]:
+            return
+        memo[uncovered] = depth
+        # Pick the uncovered element with the fewest covering masks.
+        options, rest = None, uncovered
         while rest:
-            b = rest & -rest; e = b.bit_length()-1; rest ^= b
-            opts = cover[e]
-            if choice is None or len(opts) < len(choice):
-                choice = opts
-                if len(opts) <= 2: break
-        for m in sorted(choice, key=lambda m: -(m & uncovered).bit_count()):
-            dfs(uncovered & ~m, depth+1)
+            bit = rest & -rest
+            rest ^= bit
+            covering = [m for m in masks if m & bit]
+            if options is None or len(covering) < len(options):
+                options = covering
+                if len(options) == 1:
+                    break
+        for m in sorted(options, key=lambda m: bits(m & uncovered),
+                        reverse=True):
+            dfs(uncovered & ~m, depth + 1)
+
     dfs(full, 0)
-    return best_ans[0]
+    return best[0]
+
 
 def main():
-    data = list(map(int, sys.stdin.buffer.read().split()))
-    if not data: return
-    it = iter(data); t = next(it); out = []
-    for _ in range(t):
-        U = next(it); M = next(it); masks = []
-        for _ in range(M):
-            k = next(it); m = 0
-            for _ in range(k): m |= 1 << next(it)
-            masks.append(m)
-        out.append(str(solve_one(U, masks)))
-    sys.stdout.write("\n".join(out) + "\n")
+    nums = iter(map(int, sys.stdin.buffer.read().split()))
+    try:
+        cases = next(nums)
+    except StopIteration:
+        return
+    answers = []
+    for _ in range(cases):
+        universe, count = next(nums), next(nums)
+        masks = []
+        for _ in range(count):
+            mask = 0
+            for _ in range(next(nums)):
+                mask |= 1 << next(nums)
+            masks.append(mask)
+        answers.append(str(solve_one(universe, masks)))
+    sys.stdout.write("\n".join(answers) + "\n")
+
 
 if __name__ == "__main__":
     main()
